@@ -83,15 +83,15 @@ Packages/packages-lock.json linguist-generated
 *.collada               lfs
 *.dae                   lfs
 *.dxf                   lfs
-*.FBX                   lfs
-*.fbx                   lfs
+*.FBX                   binary
+*.fbx                   binary
 *.jas                   lfs
 *.lws                   lfs
 *.lxo                   lfs
 *.ma                    lfs
 *.max                   lfs
 *.mb                    lfs
-*.obj                   lfs
+*.obj                   binary
 *.ply                   lfs
 *.skp                   lfs
 *.stl                   lfs
@@ -121,19 +121,19 @@ Packages/packages-lock.json linguist-generated
 
 # Images
 *.bmp                   lfs
-*.exr                   lfs
+*.exr                   binary
 *.gif                   lfs
-*.hdr                   lfs
+*.hdr                   binary
 *.iff                   lfs
-*.jpeg                  lfs
-*.jpg                   lfs
+*.jpeg                  binary
+*.jpg                   binary
 *.pict                  lfs
-*.png                   lfs
+*.png                   binary
 *.psd                   lfs
-*.tga                   lfs
+*.tga                   binary
 *.tif                   lfs
 *.tiff                  lfs
-*.webp                  lfs
+*.webp                  binary
 
 # Compressed Archive
 *.7z                    lfs
