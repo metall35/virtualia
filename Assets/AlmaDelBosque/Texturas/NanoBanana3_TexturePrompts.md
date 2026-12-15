@@ -1,0 +1,23 @@
+# Guía de Texturas PBR y Orquídeas — Nano Banana 3 (Alma del Bosque)
+
+Actualmente, las texturas arquitectónicas del santuario usan **escaneos fotogramétricos reales 2K CC0 (PolyHaven)** con sus mapas completos (`Albedo`, `Normal`, `AO`, `Smoothness`), y las texturas botánicas de las **5 especies de orquídeas colombianas** fueron generadas en **1024 px** con venación orgánica, manchas y mapas normales/translucidez.
+
+Cuando tu cuota de **Nano Banana 3** se restablezca, si quieres reemplazar o experimentar con variantes generadas con Nano Banana 3, simplemente reemplaza los archivos PNG en `Assets/AlmaDelBosque/Texturas/` manteniendo exactamente estos nombres y ejecuta el menú **`Alma del Bosque > Construir y Abrir Escena (URP)`** en Unity:
+
+## 1. Texturas Arquitectónicas y Naturales (Tileables 1:1)
+- `Herringbone_Albedo.png`: *"Seamless top-down orthographic 1:1 PBR albedo texture of warm cream-beige architectural cobblestone pavers in a 45-degree herringbone pattern, subtle stone tonal variation, fine mortar joints with subtle greenhouse patina, flat diffuse overcast lighting, zero cast shadows."*
+- `ChiseledStone_Albedo.png`: *"Seamless front-facing orthographic 1:1 PBR albedo texture of Colombian hand-chiseled stacked beige-gray limestone and andesite ashlar masonry blocks, split-face relief, dark recessed crevices with faint damp emerald moss, flat diffuse lighting, zero cast shadows."*
+- `Concrete_Albedo.png`: *"Seamless orthographic 1:1 PBR albedo texture of warm off-white architectural troweled concrete stucco with subtle mineral mottling and fine micro-pores, flat diffuse lighting, zero shadows."*
+- `Corten_Albedo.png`: *"Seamless orthographic 1:1 PBR albedo texture of weathered architectural Corten steel with oxidized burnt-sienna, rust-brown, and dark charcoal metallic patina streaks, flat diffuse lighting."*
+- `Wood_Albedo.png`: *"Seamless orthographic 1:1 PBR albedo texture of warm Colombian cedar and teak planks running horizontally with rich honey-walnut wood grain, flat diffuse lighting."*
+- `ForestSoil_Albedo.png`: *"Seamless top-down orthographic 1:1 PBR albedo texture of humid tropical orchidarium planting substrate: dark composted pine bark chips, damp forest humus, charcoal bits, and specks of green sphagnum moss, flat diffuse lighting."*
+- `Moss_Albedo.png`: *"Seamless top-down orthographic 1:1 PBR albedo texture of lush velvety emerald-green Andean cloud-forest cushion moss carpet with rich micro-frond tufts, flat diffuse lighting."*
+
+## 2. Texturas de Pétalos de Orquídeas (Mapeo UV Base `V=0` → Borde `V=1`, Simétricas)
+- `Orchid_Cattleya_Petal_Albedo.png`: *"Full-frame edge-to-edge 1:1 macro botanical texture of a Cattleya trianae orchid petal: pale pearl-blush base at bottom edge fanning upward with silky translucent veins into luminous orchid-lavender and rose-lilac, symmetric left-to-right, flat even studio lighting."*
+- `Orchid_Cattleya_Lip_Albedo.png`: *"Full-frame edge-to-edge 1:1 macro botanical texture of a Cattleya trianae orchid labellum flattened: bottom 40% glowing saffron-gold throat with radiating crimson nectar-guide stripes, upper 60% velvety imperial royal-magenta and crimson-purple with fine silky veins and pale lavender ruffled rim, symmetric left-to-right, flat studio lighting."*
+- `Orchid_Phal_White_Albedo.png`: *"Full-frame edge-to-edge 1:1 macro botanical texture of a pure luminous pearl-white Phalaenopsis moth orchid petal with silky crystalline cellular sheen, faint translucent veins, and tiny champagne-rose speckles at the bottom center throat, flat studio lighting."*
+- `Orchid_Phal_Magenta_Albedo.png`: *"Full-frame edge-to-edge 1:1 macro botanical texture of a vivid deep fuchsia-magenta Phalaenopsis orchid petal with dark plum radiating botanical veins and pale blush outer rim, flat studio lighting."*
+- `Orchid_Oncidium_Gold_Albedo.png`: *"Full-frame edge-to-edge 1:1 macro botanical texture of a Colombian Oncidium Lluvia de Oro orchid petal: bottom 35% rich chestnut-mahogany tiger spots over warm amber, upper 65% luminous canary-gold yellow with delicate silky veins, flat studio lighting."*
+- `Orchid_Miltoniopsis_Albedo.png`: *"Full-frame edge-to-edge 1:1 macro botanical texture of a Colombian Miltoniopsis pansy orchid petal: dramatic white-and-lemon-yellow starburst waterfall mask radiating from bottom center into deep velvety ruby-crimson tissue, flat studio lighting."*
+- `Orchid_Masdevallia_Albedo.png`: *"Full-frame edge-to-edge 1:1 macro botanical texture of an Andean cloud-forest Masdevallia orchid sepal: golden-amber base sweeping upward into fiery tangerine-orange and scarlet-vermilion with thin dark crimson longitudinal parallel veins, flat studio lighting."*

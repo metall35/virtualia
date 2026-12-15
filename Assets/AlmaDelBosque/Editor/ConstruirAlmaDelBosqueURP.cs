@@ -9,16 +9,58 @@ using UnityEngine.Rendering.Universal;
 
 namespace AlmaDelBosque.Editor
 {
+    [InitializeOnLoad]
     public static class ConstruirAlmaDelBosqueURP
     {
         private const string Root = "Assets/AlmaDelBosque/";
         private const string FbxPath = Root + "Modelo/AlmaDelBosque.fbx";
         private const string TexDir = Root + "Texturas/";
+        private const string BotTexDir = Root + "Texturas/Botanica/";
         private const string MatDir = Root + "Materiales/";
         private const string ViewsDir = Root + "Vistas/";
         private const string ScenePath = Root + "AlmaDelBosque.unity";
         private const string VolumeProfilePath = MatDir + "AlmaDelBosque_VolumeProfile.asset";
-        private const string StatusMarker = ViewsDir + "build_v2_ok.txt";
+        private const string StatusMarker = ViewsDir + "build_v3_ok.txt";
+
+        private static int autoRetries;
+
+        static ConstruirAlmaDelBosqueURP()
+        {
+            EditorApplication.delayCall += TryAutoBuildOnce;
+        }
+
+        private static void TryAutoBuildOnce()
+        {
+            if (EditorApplication.isPlayingOrWillChangePlaymode || EditorApplication.isCompiling || EditorApplication.isUpdating)
+            {
+                if (autoRetries++ < 40)
+                    EditorApplication.delayCall += TryAutoBuildOnce;
+                return;
+            }
+
+            if (File.Exists(ScenePath) && File.Exists(StatusMarker))
+                return;
+
+            var fbx = AssetDatabase.LoadAssetAtPath<GameObject>(FbxPath);
+            if (fbx == null)
+            {
+                if (autoRetries++ < 40)
+                {
+                    AssetDatabase.Refresh();
+                    EditorApplication.delayCall += TryAutoBuildOnce;
+                }
+                return;
+            }
+
+            try
+            {
+                BuildAndOpenScene();
+            }
+            catch (Exception ex)
+            {
+                Debug.LogError("[AlmaDelBosque URP v3] Error en construccion automatica: " + ex);
+            }
+        }
 
         [MenuItem("Alma del Bosque/Construir y Abrir Escena (URP)")]
         public static void BuildAndOpenScene()
@@ -35,7 +77,7 @@ namespace AlmaDelBosque.Editor
             Directory.CreateDirectory(MatDir);
             Directory.CreateDirectory(ViewsDir);
 
-            ConfigureTextures();
+            ConfigureAllTextures();
             ConfigureFbxImporter();
             AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
 
@@ -46,16 +88,17 @@ namespace AlmaDelBosque.Editor
             var palette = BuildUrpPalette();
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
 
-            // 1. Instanciar modelo 3D de Alma del Bosque (Sculta)
+            // 1. Instanciar modelo 3D expandido y cerrado de Alma del Bosque v3 (38m x 26m)
             var modelRoot = (GameObject)PrefabUtility.InstantiatePrefab(fbxAsset);
             modelRoot.name = "AlmaDelBosque_Modelo";
             modelRoot.transform.position = Vector3.zero;
             modelRoot.transform.rotation = Quaternion.identity;
             modelRoot.transform.localScale = Vector3.one;
 
-            // 2. Remapear todos los materiales a URP Lit + sombras selectivas + agua animada + colisionadores
+            // 2. Asignar materiales PBR 2K + Shader BotanicalSSS en orquideas y follaje + colisionadores caminables
             var boundsByName = new Dictionary<string, Bounds>(StringComparer.OrdinalIgnoreCase);
             int rendererCount = 0;
+            int orchidMeshCount = 0;
 
             foreach (var mr in modelRoot.GetComponentsInChildren<MeshRenderer>(true))
             {
@@ -72,18 +115,33 @@ namespace AlmaDelBosque.Editor
                 }
                 mr.sharedMaterials = newMats;
 
-                // Dejar pasar rayos de sol reales por policarbonato translucido y polisombra
-                if (objName.Contains("polycarb") || objName.Contains("polisombra") || objName.Contains("water_surface"))
-                    mr.shadowCastingMode = ShadowCastingMode.Off;
-                else
-                    mr.shadowCastingMode = ShadowCastingMode.On;
+                if (objName.Contains("orchid"))
+                    orchidMeshCount++;
 
+                // Evitar Z-fighting y parpadeo de sombras en superficies coplanares y micro-petalos
+                if (objName.Contains("site_plinth"))
+                {
+                    go.transform.localPosition += new Vector3(0f, -0.09f, 0f);
+                    mr.shadowCastingMode = ShadowCastingMode.Off;
+                }
+                else if (objName.Contains("polycarb") || objName.Contains("glass") || objName.Contains("polisombra")
+                    || objName.Contains("water_surface") || objName.Contains("orchid") || objName.Contains("andean_enclosing_hills")
+                    || objName.EndsWith("_moss") || objName.Contains("concrete_apron") || objName.Contains("gravel_approach"))
+                {
+                    mr.shadowCastingMode = ShadowCastingMode.Off;
+                }
+                else
+                {
+                    mr.shadowCastingMode = ShadowCastingMode.On;
+                }
+
+                // Animacion de ondas del canal de agua
                 if (objName.Contains("water_surface"))
                 {
                     if (go.GetComponent<AguaAnimadaURP>() == null)
                         go.AddComponent<AguaAnimadaURP>();
                 }
-                else
+                else if (!objName.Contains("orchid") && !objName.Contains("fern") && !objName.Contains("canopy"))
                 {
                     go.isStatic = true;
                 }
@@ -108,44 +166,58 @@ namespace AlmaDelBosque.Editor
                 }
             }
 
-            Bounds siteBounds = GetBounds(boundsByName, "site_plinth", new Bounds(Vector3.zero, new Vector3(24f, 0.3f, 17.4f)));
-            Bounds entryCurb = GetBounds(boundsByName, "entry_curb", new Bounds(new Vector3(-10.2f, 0f, 0f), Vector3.one));
-            Bounds islandBounds = GetBounds(boundsByName, "island_curb", new Bounds(new Vector3(0f, 0.3f, -1.1f), new Vector3(10f, 0.5f, 4.5f)));
-            Bounds wallPlinth = GetBounds(boundsByName, "water_wall_plinth", new Bounds(new Vector3(0.3f, 0.4f, 5.2f), new Vector3(13.6f, 0.9f, 2.2f)));
-            Bounds southCurb = GetBounds(boundsByName, "south_planter_curb", new Bounds(new Vector3(2f, 0.3f, -6.7f), new Vector3(17f, 0.5f, 3.4f)));
-            Bounds apronBounds = GetBounds(boundsByName, "concrete_apron", new Bounds(new Vector3(9f, 0f, 2.5f), new Vector3(4f, 0.1f, 3.5f)));
+            Bounds siteBounds = GetBounds(boundsByName, "main_paver_deck", new Bounds(Vector3.zero, new Vector3(38.6f, 0.2f, 26.4f)));
+            Bounds entryCurb = GetBounds(boundsByName, "entry_curb", new Bounds(new Vector3(-19.2f, 0f, 0f), Vector3.one));
+            Bounds centralMound = GetBounds(boundsByName, "mound_central_hero_curb", new Bounds(new Vector3(-1.0f, 0.25f, -0.5f), new Vector3(9.4f, 0.5f, 4.7f)));
+            Bounds westGoldMound = GetBounds(boundsByName, "mound_west_golden_curb", new Bounds(new Vector3(-11.2f, 0.25f, -4.2f), new Vector3(6.2f, 0.5f, 3.8f)));
+            Bounds northMossMound = GetBounds(boundsByName, "mound_north_moss_curb", new Bounds(new Vector3(-9.6f, 0.2f, 3.6f), new Vector3(5.4f, 0.4f, 3.0f)));
+            Bounds eastEpiphyteMound = GetBounds(boundsByName, "mound_east_epiphyte_curb", new Bounds(new Vector3(9.2f, 0.3f, 1.8f), new Vector3(7.6f, 0.6f, 4.4f)));
+            Bounds eastPavMound = GetBounds(boundsByName, "mound_east_pavilion_curb", new Bounds(new Vector3(9.6f, 0.25f, -5.8f), new Vector3(6.4f, 0.5f, 3.5f)));
+            Bounds waterWall = GetBounds(boundsByName, "north_chiseled_stone_wall", new Bounds(new Vector3(0f, 3.2f, 12.2f), new Vector3(38f, 6.4f, 2f)));
+            Bounds pavilionWall = GetBounds(boundsByName, "pavilion_wall_base", new Bounds(new Vector3(18.6f, 2.8f, 0f), new Vector3(1f, 5.6f, 25f)));
 
-            Vector3 inwardDir = islandBounds.center - entryCurb.center;
+            // Calcular ejes reales importados desde Blender FBX (independiente de signo Z/X)
+            Vector3 inwardDir = pavilionWall.center - entryCurb.center;
             inwardDir.y = 0f;
-            inwardDir = inwardDir.sqrMagnitude > 0.01f ? inwardDir.normalized : Vector3.right;
+            inwardDir = inwardDir.sqrMagnitude > 0.1f ? inwardDir.normalized : Vector3.right;
 
-            Vector3 wallSideDir = wallPlinth.center - islandBounds.center;
+            Vector3 wallSideDir = waterWall.center - siteBounds.center;
             wallSideDir.y = 0f;
-            wallSideDir = wallSideDir.sqrMagnitude > 0.01f ? wallSideDir.normalized : Vector3.forward;
+            wallSideDir = wallSideDir.sqrMagnitude > 0.1f ? wallSideDir.normalized : Vector3.forward;
 
-            // 3. Iluminacion andina URP, Post-Processing Global Volume (Bloom + ACES) y cielo procedural
-            SetupUrpLightingAndPostProcess(siteBounds, islandBounds, southCurb, wallSideDir, inwardDir);
+            // 3. Iluminacion andina URP Forward+, HDRI Skybox, Reflection Probes, Light Probes, Rayos de Sol y Bruma
+            var moundCenters = new[] { centralMound.center, westGoldMound.center, northMossMound.center, eastEpiphyteMound.center, eastPavMound.center };
+            SetupCinematicUrpLighting(siteBounds, moundCenters, waterWall, pavilionWall, inwardDir, wallSideDir);
 
-            // 4. Entorno perimetral verde de La Ceja
-            BuildAndeanBackdrop(siteBounds, wallSideDir, inwardDir, palette);
+            // 4. Visitante caminable (WASD + Mouse + OpenXR Quest VR) + 6 atajos de camara (teclas 1-6)
+            Vector3 pAcceso = entryCurb.center + inwardDir * 2.2f;
+            pAcceso.y = 0.04f;
+            Vector3 tAcceso = centralMound.center + Vector3.up * 1.45f;
 
-            // 5. Jugador caminable (New Input System WASD + Mouse + teclas 1-4 + OpenXR)
-            Vector3 pAcceso = new Vector3(entryCurb.center.x, 0.04f, 0f) - inwardDir * 3.2f;
-            Vector3 tAcceso = new Vector3(islandBounds.center.x, 1.85f, islandBounds.center.z) + wallSideDir * 0.6f;
+            Vector3 pMuro = Vector3.Lerp(northMossMound.center, waterWall.center, 0.44f) + inwardDir * 3.8f;
+            pMuro.y = 0.04f;
+            Vector3 tMuro = waterWall.center + inwardDir * 3.5f - wallSideDir * 0.6f;
+            tMuro.y = 2.15f;
 
-            Vector3 walkwayCenter = Vector3.Lerp(islandBounds.center, wallPlinth.center, 0.52f);
-            Vector3 pMuro = new Vector3(walkwayCenter.x, 0.04f, walkwayCenter.z) - inwardDir * 4.2f;
-            Vector3 tMuro = new Vector3(wallPlinth.center.x, 2.05f, wallPlinth.center.z) + inwardDir * 2.4f;
+            Vector3 pMonticulos = centralMound.center - inwardDir * 4.5f + wallSideDir * 4.4f;
+            pMonticulos.y = 0.04f;
+            Vector3 tMonticulos = eastEpiphyteMound.center + Vector3.up * 1.45f;
 
-            Vector3 pIsla = new Vector3(apronBounds.center.x, 0.04f, walkwayCenter.z) - inwardDir * 1.4f;
-            Vector3 tIsla = new Vector3(islandBounds.center.x, 1.85f, islandBounds.center.z) - inwardDir * 1.8f;
+            Vector3 pOrquideas = centralMound.center - wallSideDir * 3.15f - inwardDir * 0.8f;
+            pOrquideas.y = 0.04f;
+            Vector3 tOrquideas = centralMound.center - wallSideDir * 0.9f + Vector3.up * 1.18f;
 
-            Vector3 pBoveda = new Vector3(walkwayCenter.x, 0.04f, walkwayCenter.z) + inwardDir * 1.2f;
-            Vector3 tBoveda = new Vector3(wallPlinth.center.x, 4.65f, wallPlinth.center.z) - inwardDir * 1.2f;
+            Vector3 pPabellon = pavilionWall.center - inwardDir * 4.2f - wallSideDir * 2.2f;
+            pPabellon.y = 0.04f;
+            Vector3 tPabellon = centralMound.center + wallSideDir * 0.8f + Vector3.up * 1.65f;
+
+            Vector3 pBoveda = centralMound.center + wallSideDir * 4.2f + inwardDir * 2.0f;
+            pBoveda.y = 0.04f;
+            Vector3 tBoveda = centralMound.center - wallSideDir * 1.0f + Vector3.up * 5.6f;
 
             var player = new GameObject("Visitante_AlmaDelBosque");
             player.transform.position = pAcceso;
-            Vector3 lookFlat = tAcceso - (pAcceso + Vector3.up * 1.63f);
+            Vector3 lookFlat = tAcceso - (pAcceso + Vector3.up * 1.65f);
             lookFlat.y = 0f;
             if (lookFlat.sqrMagnitude > 0.001f)
                 player.transform.rotation = Quaternion.LookRotation(lookFlat.normalized, Vector3.up);
@@ -160,38 +232,46 @@ namespace AlmaDelBosque.Editor
             var camGo = new GameObject("Main Camera");
             camGo.tag = "MainCamera";
             camGo.transform.SetParent(player.transform, false);
-            camGo.transform.localPosition = Vector3.up * 1.63f;
+            camGo.transform.localPosition = Vector3.up * 1.65f;
             var cam = camGo.AddComponent<Camera>();
-            cam.nearClipPlane = 0.05f;
-            cam.farClipPlane = 450f;
+            cam.nearClipPlane = 0.15f;
+            cam.farClipPlane = 220f;
             cam.fieldOfView = 58f;
             cam.allowHDR = true;
             var urpCam = camGo.AddComponent<UniversalAdditionalCameraData>();
             urpCam.renderPostProcessing = true;
-            urpCam.antialiasing = AntialiasingMode.FastApproximateAntialiasing;
+            urpCam.antialiasing = AntialiasingMode.SubpixelMorphologicalAntiAliasing;
+            urpCam.antialiasingQuality = AntialiasingQuality.High;
             camGo.AddComponent<AudioListener>();
 
             var recorrido = player.AddComponent<RecorridoAlmaDelBosque>();
             recorrido.eyes = camGo.transform;
             recorrido.spawnPosition = pAcceso;
             recorrido.spawnYaw = player.transform.eulerAngles.y;
-            recorrido.viewpoints = new[] { pAcceso, pMuro, pIsla, pBoveda };
-            recorrido.viewTargets = new[] { tAcceso, tMuro, tIsla, tBoveda };
+            recorrido.viewpoints = new[] { pAcceso, pMuro, pMonticulos, pOrquideas, pPabellon, pBoveda };
+            recorrido.viewTargets = new[] { tAcceso, tMuro, tMonticulos, tOrquideas, tPabellon, tBoveda };
 
-            // 6. Guardar escena y registrar ambas escenas en Build Settings
+            // 5. Guardar escena y registrar Build Settings
             EditorSceneManager.SaveScene(scene, ScenePath);
             RegisterSceneInBuildSettings(ScenePath);
             if (File.Exists("Assets/SieteCuartos/Mirador.unity"))
                 RegisterSceneInBuildSettings("Assets/SieteCuartos/Mirador.unity");
             AssetDatabase.SaveAssets();
 
-            // 7. Capturas URP en tiempo real
-            CaptureView(cam, pAcceso + Vector3.up * 1.63f, tAcceso, ViewsDir + "01_Acceso.png", 58f);
-            CaptureView(cam, pMuro + Vector3.up * 1.58f, tMuro, ViewsDir + "02_MuroAgua.png", 62f);
-            CaptureView(cam, pIsla + Vector3.up * 1.60f, tIsla, ViewsDir + "03_IslaBotanica.png", 60f);
-            CaptureView(cam, pBoveda + Vector3.up * 1.40f, tBoveda, ViewsDir + "04_BovedaLucernario.png", 68f);
+            // Actualizar Reflection Probes antes de las capturas
+            foreach (var probe in UnityEngine.Object.FindObjectsByType<ReflectionProbe>(FindObjectsSortMode.None))
+                probe.RenderProbe();
 
-            camGo.transform.localPosition = Vector3.up * 1.63f;
+            // 6. Capturas URP en tiempo real (6 vistas clave del santuario mejorado!)
+            CaptureView(cam, pAcceso + Vector3.up * 1.70f, tAcceso, ViewsDir + "01_Acceso.png", 60f);
+            CaptureView(cam, pMuro + Vector3.up * 1.65f, tMuro, ViewsDir + "02_MuroAgua.png", 60f);
+            CaptureView(cam, pMonticulos + Vector3.up * 1.72f, tMonticulos, ViewsDir + "03_MonticulosCaminos.png", 60f);
+            CaptureView(cam, pOrquideas + Vector3.up * 1.48f, tOrquideas, ViewsDir + "04_OrquideasCloseup.png", 44f);
+            CaptureView(cam, pPabellon + Vector3.up * 1.78f, tPabellon, ViewsDir + "05_PabellonCerrado.png", 62f);
+            CaptureView(cam, pBoveda + Vector3.up * 1.45f, tBoveda, ViewsDir + "06_BovedaLucernario.png", 68f);
+
+            // Restaurar transformacion de camara en el visitante
+            camGo.transform.localPosition = Vector3.up * 1.65f;
             camGo.transform.localRotation = Quaternion.identity;
             cam.fieldOfView = 58f;
             EditorSceneManager.SaveScene(scene, ScenePath);
@@ -199,37 +279,78 @@ namespace AlmaDelBosque.Editor
             if (SceneView.lastActiveSceneView != null)
             {
                 SceneView.lastActiveSceneView.LookAt(
-                    islandBounds.center + wallSideDir * 1.5f + Vector3.up * 1.8f,
-                    Quaternion.LookRotation((wallPlinth.center - pMuro).normalized, Vector3.up),
-                    12f
+                    centralMound.center + Vector3.up * 1.5f,
+                    Quaternion.LookRotation((centralMound.center - pAcceso).normalized, Vector3.up),
+                    14f
                 );
                 SceneView.lastActiveSceneView.Repaint();
             }
 
             File.WriteAllText(
                 StatusMarker,
-                $"ALMA_DEL_BOSQUE_URP_OK\nRenderers: {rendererCount}\nSiteBounds: {siteBounds}\nEntryCurb: {entryCurb.center}\nIsland: {islandBounds.center}\nWallPlinth: {wallPlinth.center}\n"
+                $"ALMA_DEL_BOSQUE_URP_V3_OK\nRenderers: {rendererCount}\nOrchidMeshes: {orchidMeshCount}\nSiteBounds: {siteBounds}\nCentralMound: {centralMound.center}\nEastEpiphyte: {eastEpiphyteMound.center}\nWaterWall: {waterWall.center}\n"
             );
             AssetDatabase.Refresh();
-            Debug.Log($"[AlmaDelBosque URP] Escena creada y abierta en {ScenePath} ({rendererCount} renderers).");
+            Debug.Log($"[AlmaDelBosque URP v3] Escena reconstruida en {ScenePath} ({rendererCount} renderers, {orchidMeshCount} mallas de orquideas).");
         }
 
-        private static void ConfigureTextures()
+        private static void ConfigureAllTextures()
         {
-            string[] files = Directory.Exists(TexDir) ? Directory.GetFiles(TexDir, "*.png") : Array.Empty<string>();
+            ConfigureFolderTextures(TexDir);
+            ConfigureFolderTextures(BotTexDir);
+
+            // Configurar HDRI panoramico 2K
+            string hdriPath = TexDir + "Cielo_Andino_HDRI.exr";
+            var hdriImp = AssetImporter.GetAtPath(hdriPath) as TextureImporter;
+            if (hdriImp != null)
+            {
+                bool ch = false;
+                if (hdriImp.textureType != TextureImporterType.Default) { hdriImp.textureType = TextureImporterType.Default; ch = true; }
+                if (hdriImp.textureShape != TextureImporterShape.Texture2D) { hdriImp.textureShape = TextureImporterShape.Texture2D; ch = true; }
+                if (hdriImp.sRGBTexture) { hdriImp.sRGBTexture = false; ch = true; }
+                if (hdriImp.maxTextureSize != 2048) { hdriImp.maxTextureSize = 2048; ch = true; }
+                if (ch) hdriImp.SaveAndReimport();
+            }
+        }
+
+        private static void ConfigureFolderTextures(string dir)
+        {
+            if (!Directory.Exists(dir)) return;
+            var files = new List<string>();
+            files.AddRange(Directory.GetFiles(dir, "*.png"));
+            files.AddRange(Directory.GetFiles(dir, "*.jpg"));
+
             foreach (var file in files)
             {
                 string assetPath = file.Replace('\\', '/');
                 var importer = AssetImporter.GetAtPath(assetPath) as TextureImporter;
                 if (importer == null) continue;
-                bool isNormal = assetPath.EndsWith("_Normal.png", StringComparison.OrdinalIgnoreCase);
-                bool changed = false;
 
+                string lower = assetPath.ToLowerInvariant();
+                bool isNormal = lower.Contains("_normal.") || lower.Contains("_nor_gl");
+                bool isLinear = lower.Contains("_ao.") || lower.Contains("_smoothness.") || lower.Contains("_rough") || lower.Contains("_arm_") || lower.Contains("_trans.");
+                bool isCutout = lower.Contains("fernfrond_albedo") || lower.Contains("tropicalleaf_albedo") || lower.Contains("canopycluster_albedo");
+                bool isPetal = lower.Contains("orchid_") || lower.Contains("bromeliad_");
+
+                bool changed = false;
                 var wantedType = isNormal ? TextureImporterType.NormalMap : TextureImporterType.Default;
                 if (importer.textureType != wantedType) { importer.textureType = wantedType; changed = true; }
-                if (importer.wrapMode != TextureWrapMode.Repeat) { importer.wrapMode = TextureWrapMode.Repeat; changed = true; }
+
+                bool wantedSrgb = !(isNormal || isLinear);
+                if (importer.sRGBTexture != wantedSrgb) { importer.sRGBTexture = wantedSrgb; changed = true; }
+
+                var wantedWrap = (isCutout || isPetal) ? TextureWrapMode.Clamp : TextureWrapMode.Repeat;
+                if (importer.wrapMode != wantedWrap) { importer.wrapMode = wantedWrap; changed = true; }
+
                 if (!importer.mipmapEnabled) { importer.mipmapEnabled = true; changed = true; }
                 if (importer.anisoLevel != 8) { importer.anisoLevel = 8; changed = true; }
+
+                if (isCutout)
+                {
+                    if (!importer.alphaIsTransparency) { importer.alphaIsTransparency = true; changed = true; }
+                    if (!importer.mipMapsPreserveCoverage) { importer.mipMapsPreserveCoverage = true; changed = true; }
+                    if (Mathf.Abs(importer.alphaTestReferenceValue - 0.40f) > 0.02f) { importer.alphaTestReferenceValue = 0.40f; changed = true; }
+                }
 
                 if (changed) importer.SaveAndReimport();
             }
@@ -247,98 +368,180 @@ namespace AlmaDelBosque.Editor
             }
             if (!importer.isReadable) { importer.isReadable = true; changed = true; }
             if (importer.importNormals != ModelImporterNormals.Import) { importer.importNormals = ModelImporterNormals.Import; changed = true; }
+            if (importer.importTangents != ModelImporterTangents.CalculateMikk) { importer.importTangents = ModelImporterTangents.CalculateMikk; changed = true; }
             if (changed) importer.SaveAndReimport();
         }
 
         private static Dictionary<string, Material> BuildUrpPalette()
         {
             var dict = new Dictionary<string, Material>(StringComparer.OrdinalIgnoreCase);
-            Texture2D LoadTex(string name) => AssetDatabase.LoadAssetAtPath<Texture2D>(TexDir + name);
+            Texture2D LoadTex(string rel) => AssetDatabase.LoadAssetAtPath<Texture2D>(TexDir + rel);
 
-            var hbAlb = LoadTex("Herringbone_Albedo.png");
-            var hbNorm = LoadTex("Herringbone_Normal.png");
-            var stAlb = LoadTex("ChiseledStone_Albedo.png");
-            var stNorm = LoadTex("ChiseledStone_Normal.png");
-            var cnAlb = LoadTex("Concrete_Albedo.png");
-            var cnNorm = LoadTex("Concrete_Normal.png");
-            var ctAlb = LoadTex("Corten_Albedo.png");
-            var ctNorm = LoadTex("Corten_Normal.png");
-            var wdAlb = LoadTex("Wood_Albedo.png");
-            var wdNorm = LoadTex("Wood_Normal.png");
-            var pcNorm = LoadTex("Polycarb_Normal.png");
-            var wtNorm = LoadTex("Water_Normal.png");
+            // PBR 2K arquitectonicos y naturales (con Albedo + Normal + AO + Smoothness!)
+            dict["herringbone_paver"] = MakeUrpPbr("Adoquin_EspinaPescado", "#F4EFE7", 0.32f, 0.0f,
+                LoadTex("Herringbone_Albedo.png"), LoadTex("Herringbone_Normal.png"), LoadTex("Herringbone_AO.png"), LoadTex("Herringbone_Smoothness.png"), 1.0f, 0.72f);
+            dict["chiseled_stone"] = MakeUrpPbr("Piedra_Cincelada", "#DDD7CC", 0.24f, 0.0f,
+                LoadTex("ChiseledStone_Albedo.png"), LoadTex("ChiseledStone_Normal.png"), LoadTex("ChiseledStone_AO.png"), LoadTex("ChiseledStone_Smoothness.png"), 1.0f, 0.92f);
+            dict["concrete_light"] = MakeUrpPbr("Concreto_Liso", "#E6E3DC", 0.26f, 0.0f,
+                LoadTex("Concrete_Albedo.png"), LoadTex("Concrete_Normal.png"), LoadTex("Concrete_AO.png"), LoadTex("Concrete_Smoothness.png"), 1.0f, 0.35f);
+            dict["concrete_plinth"] = MakeUrpPbr("Concreto_Zocalo", "#DCD9D0", 0.28f, 0.0f,
+                LoadTex("Concrete_Albedo.png"), LoadTex("Concrete_Normal.png"), LoadTex("Concrete_AO.png"), LoadTex("Concrete_Smoothness.png"), 1.0f, 0.38f);
+            dict["stucco_concrete"] = MakeUrpPbr("Concreto_Estuco", "#E3E2DC", 0.22f, 0.0f,
+                LoadTex("Concrete_Albedo.png"), LoadTex("Concrete_Normal.png"), LoadTex("Concrete_AO.png"), LoadTex("Concrete_Smoothness.png"), 1.0f, 0.42f);
+            dict["brushed_concrete"] = MakeUrpPbr("Concreto_Escobillado", "#D4D2CC", 0.24f, 0.0f,
+                LoadTex("BrushedConcrete_Albedo.png"), LoadTex("BrushedConcrete_Normal.png"), LoadTex("BrushedConcrete_AO.png"), LoadTex("BrushedConcrete_Smoothness.png"), 1.0f, 0.45f);
+            dict["mortar_rim"] = MakeUrpPbr("Borde_Mortero", "#ABA89E", 0.18f, 0.0f,
+                LoadTex("BrushedConcrete_Albedo.png"), LoadTex("BrushedConcrete_Normal.png"), LoadTex("BrushedConcrete_AO.png"), null, 1.2f, 0.55f);
+            dict["earth_plinth"] = MakeUrpPbr("Plinto_Base", "#34322E", 0.10f, 0.0f);
+            dict["shadow_concrete"] = MakeUrpPbr("Zocalo_Sombra", "#252523", 0.12f, 0.0f);
+            dict["water_bed_ochre"] = MakeUrpPbr("Fondo_Canal_Ocre", "#7D6C3E", 0.22f, 0.0f,
+                LoadTex("BrushedConcrete_Albedo.png"), LoadTex("BrushedConcrete_Normal.png"), null, null, 0.8f, 0.35f);
+            dict["dark_substrate"] = MakeUrpPbr("Sustrato_Oscuro", "#5C4D3E", 0.14f, 0.0f,
+                LoadTex("ForestSoil_Albedo.png"), LoadTex("ForestSoil_Normal.png"), LoadTex("ForestSoil_AO.png"), null, 1.4f, 0.80f);
+            dict["dark_soil"] = dict["dark_substrate"];
+            dict["pavilion_dark"] = MakeUrpPbr("Pabellon_Oscuro", "#3D3A40", 0.34f, 0.14f,
+                LoadTex("BrushedConcrete_Albedo.png"), LoadTex("BrushedConcrete_Normal.png"), LoadTex("BrushedConcrete_AO.png"), null, 0.7f, 0.30f);
+            dict["pavilion_seam"] = MakeUrpPbr("Pabellon_Dilatacion", "#1B1A1E", 0.25f, 0.20f);
 
-            // Pavimentos y arquitectura base (URP Lit)
-            dict["herringbone_paver"] = MakeUrp("Adoquin_EspinaPescado", "#EBE5DC", 0.18f, 0.0f, hbAlb, hbNorm, 1.0f, 0.65f);
-            dict["chiseled_stone"] = MakeUrp("Piedra_Cincelada", "#CFC8BC", 0.12f, 0.0f, stAlb, stNorm, 0.9f, 0.95f);
-            dict["concrete_light"] = MakeUrp("Concreto_Liso", "#D8D6CF", 0.18f, 0.0f, cnAlb, cnNorm, 0.5f, 0.25f);
-            dict["concrete_plinth"] = MakeUrp("Concreto_Zocalo", "#D2D0C8", 0.20f, 0.0f, cnAlb, cnNorm, 0.5f, 0.25f);
-            dict["stucco_concrete"] = MakeUrp("Concreto_Estuco", "#D7D9D5", 0.16f, 0.0f, cnAlb, cnNorm, 0.6f, 0.30f);
-            dict["brushed_concrete"] = MakeUrp("Concreto_Escobillado", "#CFCEC9", 0.15f, 0.0f, cnAlb, cnNorm, 0.8f, 0.35f);
-            dict["mortar_rim"] = MakeUrp("Borde_Mortero", "#A4A198", 0.12f, 0.0f, cnAlb, cnNorm, 1.2f, 0.45f);
-            dict["gravel_gray"] = MakeUrp("Gravilla_Gris", "#8A8E92", 0.08f, 0.0f, stAlb, stNorm, 3.0f, 0.70f);
-            dict["earth_plinth"] = MakeUrp("Plinto_Base", "#3A3834", 0.08f, 0.0f);
-            dict["shadow_concrete"] = MakeUrp("Zocalo_Sombra", "#333330", 0.10f, 0.0f);
-            dict["water_bed_ochre"] = MakeUrp("Fondo_Canal_Ocre", "#8E7B4A", 0.15f, 0.0f, cnAlb, cnNorm, 0.7f, 0.35f);
-            dict["dark_soil"] = MakeUrp("Sustrato_Oscuro", "#2D2620", 0.08f, 0.0f, cnAlb, cnNorm, 1.5f, 0.45f);
-            dict["dark_substrate"] = dict["dark_soil"];
-            dict["forest_earth"] = MakeUrp("Tierra_Bosque", "#344624", 0.10f, 0.0f, cnAlb, cnNorm, 1.0f, 0.40f);
-            dict["pavilion_dark"] = MakeUrp("Pabellon_Oscuro", "#3C3840", 0.26f, 0.15f, cnAlb, cnNorm, 0.5f, 0.18f);
-            dict["pavilion_seam"] = MakeUrp("Pabellon_Dilatacion", "#201E24", 0.20f, 0.10f);
+            // Metales, Corten y Madera Cedro
+            dict["steel_dark"] = MakeUrpPbr("Acero_Celosia", "#23262A", 0.56f, 0.86f);
+            dict["gate_charcoal"] = MakeUrpPbr("Porton_Grafito", "#28282A", 0.50f, 0.80f);
+            dict["steel_pin"] = MakeUrpPbr("Perno_Acero", "#A5A9AE", 0.76f, 0.92f);
+            dict["corten_dark"] = MakeUrpPbr("Acero_Corten_Placas", "#9A624B", 0.38f, 0.52f,
+                LoadTex("Corten_Albedo.png"), LoadTex("Corten_Normal.png"), LoadTex("Corten_AO.png"), LoadTex("Corten_Smoothness.png"), 1.0f, 0.65f);
+            dict["sign_brass"] = MakeUrpPbr("Bronce_Letras", "#D4B684", 0.68f, 0.84f);
+            dict["wood_warm"] = MakeUrpPbr("Madera_Mesa", "#D6A87A", 0.42f, 0.0f,
+                LoadTex("Wood_Albedo.png"), LoadTex("Wood_Normal.png"), LoadTex("Wood_AO.png"), LoadTex("Wood_Smoothness.png"), 1.0f, 0.55f);
+            dict["terracotta"] = MakeUrpPbr("Terracota", "#B85C3A", 0.24f, 0.0f,
+                LoadTex("Concrete_Albedo.png"), LoadTex("Concrete_Normal.png"), null, null, 1.5f, 0.40f);
 
-            // Metales, placas y madera
-            dict["steel_dark"] = MakeUrp("Acero_Celosia", "#27292C", 0.54f, 0.84f);
-            dict["gate_charcoal"] = MakeUrp("Porton_Grafito", "#2C2A2A", 0.48f, 0.78f);
-            dict["steel_pin"] = MakeUrp("Perno_Acero", "#9EA1A6", 0.72f, 0.90f);
-            dict["steel_wand"] = MakeUrp("Lanza_Riego", "#B8BCC0", 0.74f, 0.90f);
-            dict["hose_dark"] = MakeUrp("Manguera_Riego", "#2D383C", 0.48f, 0.05f);
-            dict["corten_dark"] = MakeUrp("Acero_Corten_Placas", "#68554E", 0.42f, 0.70f, ctAlb, ctNorm, 0.8f, 0.45f);
-            dict["sign_brass"] = MakeUrp("Bronce_Letras", "#C9AE8B", 0.62f, 0.76f);
-            dict["wood_warm"] = MakeUrp("Madera_Mesa", "#C4956A", 0.34f, 0.0f, wdAlb, wdNorm, 0.8f, 0.45f);
-            dict["terracotta"] = MakeUrp("Terracota", "#AA5837", 0.20f, 0.0f, cnAlb, cnNorm, 1.4f, 0.35f);
+            // Musgos, cortezas y laderas andinas
+            dict["moss_cushion"] = MakeUrpPbr("Musgo_Zocalo", "#B8D8A0", 0.16f, 0.0f,
+                LoadTex("Moss_Albedo.png"), LoadTex("Moss_Normal.png"), null, null, 1.4f, 0.85f);
+            dict["moss_bright"] = dict["moss_cushion"];
+            dict["moss_totem"] = MakeUrpPbr("Totem_Musgo", "#9AC084", 0.14f, 0.0f,
+                LoadTex("Moss_Albedo.png"), LoadTex("Moss_Normal.png"), null, null, 1.8f, 0.95f);
+            dict["tree_bark_dark"] = MakeUrpPbr("Corteza_Arbol", "#B8B0A6", 0.14f, 0.0f,
+                LoadTex("TreeBark_Albedo.png"), LoadTex("TreeBark_Normal.png"), LoadTex("TreeBark_AO.png"), null, 1.4f, 0.90f);
+            dict["fern_bark"] = MakeUrpPbr("Tronco_Helecho", "#9C8E7C", 0.12f, 0.0f,
+                LoadTex("TreeBark_Albedo.png"), LoadTex("TreeBark_Normal.png"), LoadTex("TreeBark_AO.png"), null, 2.0f, 0.85f);
+            dict["backdrop_hill"] = MakeUrpPbr("Ladera_LaCeja", "#608652", 0.10f, 0.0f,
+                LoadTex("Moss_Albedo.png"), LoadTex("Moss_Normal.png"), null, null, 12.0f, 0.50f);
 
-            // Cubierta: panel opaco blanco, policarbonato translucido acanalado y polisombra
-            dict["roof_opaque_white"] = MakeUrp("Techo_Blanco_Opaco", "#EAE7DE", 0.26f, 0.0f);
+            // Cubierta bioclimatica, cerramiento de vidrio translucido, polisombra, LED y agua
+            dict["roof_opaque_white"] = MakeUrpPbr("Techo_Blanco_Opaco", "#F0EDE5", 0.26f, 0.0f);
 
-            var poly = MakeUrp("Techo_Policarbonato", "#D6EEF8", 0.86f, 0.05f, null, pcNorm, 1.8f, 0.35f);
-            SetUrpTransparent(poly, new Color(0.84f, 0.93f, 0.98f, 0.28f));
+            var poly = MakeUrpPbr("Techo_Policarbonato", "#DDF0FA", 0.88f, 0.04f, null, LoadTex("Polycarb_Normal.png"), null, null, 2.2f, 0.42f);
+            SetUrpTransparent(poly, new Color(0.86f, 0.94f, 0.98f, 0.24f));
             dict["roof_polycarb"] = poly;
 
-            var poli = MakeUrp("Polisombra_Negra", "#121518", 0.15f, 0.0f);
-            SetUrpTransparent(poli, new Color(0.06f, 0.07f, 0.09f, 0.24f));
+            var glass = MakeUrpPbr("Vidrio_Invernadero", "#E0F2EE", 0.95f, 0.06f);
+            SetUrpTransparent(glass, new Color(0.85f, 0.95f, 0.92f, 0.18f));
+            dict["glass_conservatory"] = glass;
+
+            var poli = MakeUrpPbr("Polisombra_Negra", "#111417", 0.14f, 0.0f);
+            SetUrpTransparent(poli, new Color(0.06f, 0.08f, 0.09f, 0.22f));
             dict["polisombra_black"] = poli;
 
-            // Tira LED calida flotante con HDR Emission para Bloom real en URP
-            var led = MakeUrp("LED_Calido_Flotante", "#FFF3D1", 0.85f, 0.0f);
+            var led = MakeUrpPbr("LED_Calido_Flotante", "#FFF4D6", 0.85f, 0.0f);
             led.EnableKeyword("_EMISSION");
-            led.SetColor("_EmissionColor", new Color(1.0f, 0.80f, 0.45f) * 3.4f);
+            led.SetColor("_EmissionColor", new Color(1.0f, 0.79f, 0.44f) * 3.8f);
             led.globalIlluminationFlags = MaterialGlobalIlluminationFlags.RealtimeEmissive;
             dict["led_warm"] = led;
 
-            // Agua cristalina ocre-oliva con ondas normales animadas en URP
-            var water = MakeUrp("Agua_Canal_URP", "#8B7D48", 0.96f, 0.05f, null, wtNorm, 0.75f, 0.22f);
-            SetUrpTransparent(water, new Color(0.56f, 0.50f, 0.29f, 0.68f));
+            var water = MakeUrpPbr("Agua_Canal_URP", "#7B7844", 0.97f, 0.06f, null, LoadTex("Water_Normal.png"), null, null, 1.4f, 0.25f);
+            SetUrpTransparent(water, new Color(0.45f, 0.48f, 0.28f, 0.64f));
             dict["shallow_water"] = water;
 
-            // Vegetacion, musgos, bromelias y orquideas
-            dict["moss_bright"] = MakeUrp("Musgo_Borde", "#3D8228", 0.14f, 0.0f);
-            dict["moss_cushion"] = MakeUrp("Musgo_Zocalo", "#458C2A", 0.14f, 0.0f);
-            dict["mondo_grass"] = MakeUrp("Pasto_Oscuro", "#1B3D1C", 0.16f, 0.0f);
-            dict["moss_totem"] = MakeUrp("Totem_Musgo", "#5C6D3A", 0.10f, 0.0f, stAlb, stNorm, 1.8f, 0.75f);
-            dict["bromeliad_leaf"] = MakeUrp("Bromelia_Hoja", "#3C7D2D", 0.42f, 0.0f);
-            dict["bromeliad_crimson"] = MakeUrp("Bromelia_Roja", "#CC2038", 0.48f, 0.0f);
-            dict["orchid_green"] = MakeUrp("Orquidea_Hoja", "#327028", 0.44f, 0.0f);
-            dict["orchid_white"] = MakeUrp("Orquidea_Blanca", "#FAF7F0", 0.52f, 0.0f);
-            dict["orchid_lilac"] = MakeUrp("Orquidea_Lila", "#C76CD1", 0.52f, 0.0f);
-            dict["orchid_magenta"] = MakeUrp("Orquidea_Magenta", "#DB2974", 0.52f, 0.0f);
-            dict["fern_bark"] = MakeUrp("Tronco_Helecho", "#3D2E21", 0.10f, 0.0f, wdAlb, wdNorm, 2.0f, 0.60f);
-            dict["fern_frond"] = MakeUrp("Helecho_Fronda", "#296B24", 0.38f, 0.0f);
-            dict["tropical_broad"] = MakeUrp("Follaje_Tropical", "#1F5921", 0.48f, 0.0f);
-            dict["tree_bark_dark"] = MakeUrp("Corteza_Arbol", "#3B3028", 0.10f, 0.0f, wdAlb, wdNorm, 1.5f, 0.70f);
-            dict["canopy_green_deep"] = MakeUrp("Copa_Andina_Oscura", "#235920", 0.22f, 0.0f);
-            dict["canopy_green_sun"] = MakeUrp("Copa_Andina_Sol", "#407D2B", 0.26f, 0.0f);
-            dict["backdrop_hill"] = MakeUrp("Ladera_LaCeja", "#2C4D22", 0.08f, 0.0f, cnAlb, cnNorm, 8.0f, 0.35f);
-            dict["backdrop_forest"] = MakeUrp("Bosque_Andino_Fondo", "#1E451B", 0.14f, 0.0f);
+            // =========================================================================
+            // ORQUIDEAS HEROE COLOMBIANAS (Shader URP Custom: BotanicalSSS + Brisa!)
+            // =========================================================================
+            dict["orchid_cattleya_petal"] = MakeBotanicalSSS("Orquidea_Cattleya_Petalo",
+                LoadTex("Orchid_Cattleya_Petal_Albedo.png"), LoadTex("Orchid_Cattleya_Petal_Normal.png"),
+                Color.white, new Color(1.0f, 0.80f, 0.96f), 0.95f, 0.56f, 0.011f, false);
+
+            dict["orchid_cattleya_lip"] = MakeBotanicalSSS("Orquidea_Cattleya_Labelo",
+                LoadTex("Orchid_Cattleya_Lip_Albedo.png"), LoadTex("Orchid_Cattleya_Lip_Normal.png"),
+                Color.white, new Color(1.0f, 0.78f, 0.42f), 1.05f, 0.50f, 0.011f, false);
+
+            dict["orchid_phal_white"] = MakeBotanicalSSS("Orquidea_Phal_Blanca",
+                LoadTex("Orchid_Phal_White_Albedo.png"), LoadTex("Orchid_Phal_Normal.png"),
+                Color.white, new Color(1.0f, 0.98f, 0.90f), 1.15f, 0.62f, 0.014f, false);
+
+            dict["orchid_phal_magenta"] = MakeBotanicalSSS("Orquidea_Phal_Magenta",
+                LoadTex("Orchid_Phal_Magenta_Albedo.png"), LoadTex("Orchid_Phal_Normal.png"),
+                Color.white, new Color(1.0f, 0.45f, 0.82f), 1.00f, 0.58f, 0.014f, false);
+
+            dict["orchid_phal_lip"] = MakeBotanicalSSS("Orquidea_Phal_Labelo",
+                LoadTex("Orchid_Phal_Lip_Albedo.png"), LoadTex("Orchid_Phal_Normal.png"),
+                Color.white, new Color(1.0f, 0.75f, 0.35f), 0.92f, 0.55f, 0.014f, false);
+
+            dict["orchid_oncidium_gold"] = MakeBotanicalSSS("Orquidea_Oncidium_Oro",
+                LoadTex("Orchid_Oncidium_Gold_Albedo.png"), LoadTex("Orchid_Phal_Normal.png"),
+                Color.white, new Color(1.0f, 0.92f, 0.30f), 1.20f, 0.56f, 0.018f, false);
+
+            dict["orchid_miltoniopsis"] = MakeBotanicalSSS("Orquidea_Miltoniopsis",
+                LoadTex("Orchid_Miltoniopsis_Albedo.png"), LoadTex("Orchid_Cattleya_Petal_Normal.png"),
+                Color.white, new Color(1.0f, 0.52f, 0.66f), 0.95f, 0.48f, 0.012f, false);
+
+            dict["orchid_masdevallia"] = MakeBotanicalSSS("Orquidea_Masdevallia",
+                LoadTex("Orchid_Masdevallia_Albedo.png"), LoadTex("Orchid_Phal_Normal.png"),
+                Color.white, new Color(1.0f, 0.58f, 0.18f), 1.25f, 0.60f, 0.013f, false);
+
+            dict["orchid_leaf"] = MakeBotanicalSSS("Orquidea_Hoja",
+                LoadTex("Orchid_Leaf_Albedo.png"), LoadTex("Orchid_Leaf_Normal.png"),
+                Color.white, new Color(0.65f, 0.95f, 0.42f), 0.65f, 0.62f, 0.008f, false);
+
+            dict["orchid_stem"] = MakeBotanicalSSS("Orquidea_Tallo",
+                null, null, Hex("#386624"), new Color(0.65f, 0.95f, 0.42f), 0.45f, 0.45f, 0.010f, false);
+
+            dict["orchid_root"] = MakeUrpPbr("Orquidea_RaizAerea", "#AAB498", 0.22f, 0.0f);
+
+            // Bromelias, Helechos Arboreos y Copas del Bosque Nuboso (con Alpha Clipping + SSS!)
+            dict["bromeliad_leaf"] = MakeBotanicalSSS("Bromelia_Hoja",
+                LoadTex("Bromeliad_Leaf_Albedo.png"), LoadTex("Orchid_Leaf_Normal.png"),
+                Color.white, new Color(0.65f, 0.95f, 0.42f), 0.65f, 0.58f, 0.008f, false);
+
+            dict["bromeliad_crimson"] = MakeBotanicalSSS("Bromelia_Roja",
+                LoadTex("Bromeliad_Bract_Albedo.png"), LoadTex("Orchid_Leaf_Normal.png"),
+                Color.white, new Color(1.0f, 0.42f, 0.30f), 1.05f, 0.60f, 0.009f, false);
+
+            dict["fern_frond"] = MakeBotanicalSSS("Helecho_Fronda",
+                LoadTex("FernFrond_Albedo.png"), LoadTex("FernFrond_Normal.png"),
+                Color.white, new Color(0.75f, 1.0f, 0.42f), 0.95f, 0.48f, 0.020f, true, 0.36f);
+
+            dict["tropical_broad"] = MakeBotanicalSSS("Follaje_Tropical",
+                LoadTex("TropicalLeaf_Albedo.png"), LoadTex("TropicalLeaf_Normal.png"),
+                Color.white, new Color(0.62f, 0.95f, 0.45f), 0.72f, 0.60f, 0.014f, true, 0.40f);
+
+            dict["canopy_leaves"] = MakeBotanicalSSS("Copa_BosqueNuboso",
+                LoadTex("CanopyCluster_Albedo.png"), LoadTex("CanopyCluster_Normal.png"),
+                Color.white, new Color(0.68f, 0.95f, 0.40f), 0.85f, 0.36f, 0.028f, true, 0.38f);
+
+            // Escaneos Fotogrametricos CC0 Reales (PolyHaven: Helechos, Anturios, Calatheas, Rocas Musgosas, Troncos!)
+            dict["ph_fern_02"] = MakeBotanicalSSS("Scan_Helecho_Real",
+                LoadTex("Botanica/fern_02_diff_1k.jpg"), LoadTex("Botanica/fern_02_nor_gl_1k.jpg"),
+                new Color(1.06f, 1.12f, 1.02f), new Color(0.72f, 1.0f, 0.42f), 0.85f, 0.48f, 0.014f, false);
+
+            dict["ph_anthurium"] = MakeBotanicalSSS("Scan_Anturio_Real",
+                LoadTex("Botanica/anthurium_botany_01_diff_1k.jpg"), LoadTex("Botanica/anthurium_botany_01_nor_gl_1k.jpg"),
+                new Color(1.08f, 1.14f, 1.05f), new Color(0.65f, 0.95f, 0.42f), 0.72f, 0.62f, 0.010f, false);
+
+            dict["ph_calathea"] = MakeBotanicalSSS("Scan_Calathea_Real",
+                LoadTex("Botanica/calathea_orbifolia_01_diff_1k.jpg"), LoadTex("Botanica/calathea_orbifolia_01_nor_gl_1k.jpg"),
+                new Color(1.06f, 1.12f, 1.05f), new Color(0.68f, 0.95f, 0.48f), 0.75f, 0.56f, 0.010f, false);
+
+            dict["ph_rock_moss"] = MakeUrpPbr("Scan_Roca_Musgosa", "#E8ECE2", 0.22f, 0.0f,
+                LoadTex("Botanica/rock_moss_set_01_diff_1k.jpg"), LoadTex("Botanica/rock_moss_set_01_nor_gl_1k.jpg"), null, null, 1.0f, 0.88f);
+
+            dict["ph_dead_trunk"] = MakeUrpPbr("Scan_Tronco_Epifitas", "#DED8CE", 0.16f, 0.0f,
+                LoadTex("Botanica/dead_tree_trunk_diff_1k.jpg"), LoadTex("Botanica/dead_tree_trunk_nor_gl_1k.jpg"), null, null, 1.0f, 0.90f);
+
+            dict["ph_dry_branch"] = MakeUrpPbr("Scan_Rama_Epifitas", "#DDD6CC", 0.18f, 0.0f,
+                LoadTex("Botanica/dry_branches_medium_01_diff_1k.jpg"), LoadTex("Botanica/dry_branches_medium_01_nor_gl_1k.jpg"), null, null, 1.0f, 0.85f);
+
+            dict["ph_potted_04"] = MakeUrpPbr("Scan_Maceta_Botanica", "#ECECE6", 0.36f, 0.0f,
+                LoadTex("Botanica/potted_plant_04_diff_1k.jpg"), LoadTex("Botanica/potted_plant_04_nor_gl_1k.jpg"), null, null, 1.0f, 0.75f);
 
             return dict;
         }
@@ -355,104 +558,186 @@ namespace AlmaDelBosque.Editor
 
             foreach (var kv in palette)
             {
-                if (clean.Contains(kv.Key) || objName.Contains(kv.Key))
+                if (clean.Contains(kv.Key))
+                    return kv.Value;
+            }
+            foreach (var kv in palette)
+            {
+                if (objName.Contains(kv.Key))
                     return kv.Value;
             }
 
             if (objName.Contains("polycarb")) return palette["roof_polycarb"];
-            if (objName.Contains("opaque")) return palette["roof_opaque_white"];
+            if (objName.Contains("glass")) return palette["glass_conservatory"];
             if (objName.Contains("polisombra")) return palette["polisombra_black"];
-            if (objName.Contains("water")) return palette["shallow_water"];
+            if (objName.Contains("water_surface")) return palette["shallow_water"];
             if (objName.Contains("led")) return palette["led_warm"];
-            if (objName.Contains("stone") || objName.Contains("cube")) return palette["chiseled_stone"];
+            if (objName.Contains("stone")) return palette["chiseled_stone"];
             if (objName.Contains("paver")) return palette["herringbone_paver"];
-            if (objName.Contains("truss") || objName.Contains("column") || objName.Contains("purlin")) return palette["steel_dark"];
-            if (objName.Contains("fern")) return palette["fern_frond"];
-            if (objName.Contains("canopy")) return palette["canopy_green_deep"];
+            if (objName.Contains("truss") || objName.Contains("column") || objName.Contains("mullion")) return palette["steel_dark"];
             return palette["concrete_light"];
         }
 
         private static bool ShouldHaveCollider(string n)
         {
-            if (n.Contains("paver") || n.Contains("gravel") || n.Contains("curb") || n.Contains("apron") || n.Contains("step")) return true;
-            if (n.Contains("plinth") || n.Contains("wall") || n.Contains("gate") || n.Contains("terrace")) return true;
-            if (n.Contains("tier") || n.Contains("table_top") || n.Contains("pavilion_wall") || n.Contains("stone_pier")) return true;
-            if (n.Contains("water_basin") || n.Contains("totem")) return true;
+            if (n.Contains("paver") || n.Contains("gravel") || n.Contains("apron") || n.Contains("curb")) return true;
+            if (n.Contains("plinth") || n.Contains("wall") || n.Contains("gate") || n.Contains("dado")) return true;
+            if (n.Contains("water_basin") || n.Contains("water_organic_rim") || n.Contains("furniture") || n.Contains("totem")) return true;
+            if (n.Contains("soil") && n.Contains("mound")) return true;
             return false;
         }
 
-        private static void SetupUrpLightingAndPostProcess(Bounds site, Bounds island, Bounds southCurb, Vector3 wallSideDir, Vector3 inwardDir)
+        private static void SetupCinematicUrpLighting(Bounds site, Vector3[] moundCenters, Bounds waterWall, Bounds pavilionWall, Vector3 inwardDir, Vector3 wallSideDir)
         {
-            var lightRoot = new GameObject("Iluminacion_Andina").transform;
+            var lightRoot = new GameObject("Iluminacion_Andina_V3").transform;
 
-            var sunGo = new GameObject("Sol_LaCeja");
+            // 1. Sol matutino andino (La Ceja, 2.100m): calido, suave, proyectando bandas de luz filtrada sobre los monticulos
+            var sunGo = new GameObject("Sol_LaCeja_Andino");
             sunGo.transform.SetParent(lightRoot);
-            sunGo.transform.rotation = Quaternion.Euler(46f, 222f, 0f);
+            sunGo.transform.rotation = Quaternion.Euler(43f, 214f, 0f);
             var sun = sunGo.AddComponent<Light>();
             sun.type = LightType.Directional;
-            sun.color = Hex("#FFF4E3");
-            sun.intensity = 1.65f;
+            sun.color = Hex("#FFF3DE");
+            sun.intensity = 2.15f;
             sun.shadows = LightShadows.Soft;
-            sun.shadowStrength = 0.80f;
-            sun.shadowBias = 0.03f;
-            sun.shadowNormalBias = 0.25f;
+            sun.shadowStrength = 0.72f;
+            sun.shadowBias = 0.05f;
+            sun.shadowNormalBias = 0.45f;
+            var sunUrp = sunGo.AddComponent<UniversalAdditionalLightData>();
+            sunUrp.usePipelineSettings = true;
             RenderSettings.sun = sun;
 
-            Vector3[] ledOffsets =
+            // 2. Luz de rebote suave del bosque nuboso (elimina sombras negras duras bajo los helechos y monticulos)
+            var bounceGo = new GameObject("Rebote_BosqueNuboso");
+            bounceGo.transform.SetParent(lightRoot);
+            bounceGo.transform.rotation = Quaternion.Euler(35f, 34f, 0f);
+            var bounce = bounceGo.AddComponent<Light>();
+            bounce.type = LightType.Directional;
+            bounce.color = Hex("#CBE4F2");
+            bounce.intensity = 0.34f;
+            bounce.shadows = LightShadows.None;
+
+            // 3. Luces calidas arquitectonicas bajo los 5 monticulos (resaltando el LED flotante) + acentos suaves sobre orquideas!
+            for (int i = 0; i < moundCenters.Length; i++)
             {
-                island.center + inwardDir * -4.3f + wallSideDir * 1.4f,
-                island.center + wallSideDir * 2.1f,
-                island.center + inwardDir * 4.3f + wallSideDir * 1.2f,
-                island.center + inwardDir * 3.8f - wallSideDir * 2.0f,
-                island.center - wallSideDir * 2.3f,
-                island.center + inwardDir * -3.8f - wallSideDir * 2.0f,
-                southCurb.center + wallSideDir * 1.8f - inwardDir * 4.0f,
-                southCurb.center + wallSideDir * 1.8f + inwardDir * 2.5f
-            };
-            for (int i = 0; i < ledOffsets.Length; i++)
-            {
-                var ptGo = new GameObject($"LED_Acento_{i + 1}");
-                ptGo.transform.SetParent(lightRoot);
-                ptGo.transform.position = new Vector3(ledOffsets[i].x, 0.08f, ledOffsets[i].z);
-                var pt = ptGo.AddComponent<Light>();
-                pt.type = LightType.Point;
-                pt.color = Hex("#FFC870");
-                pt.range = 2.2f;
-                pt.intensity = 0.65f;
-                pt.shadows = LightShadows.None;
+                Vector3 mc = moundCenters[i];
+                // Dos luces bajas de borde LED flotante a cada lado del monticulo
+                for (int s = -1; s <= 1; s += 2)
+                {
+                    var ledPtGo = new GameObject($"LED_Monticulo_{i + 1}_{(s > 0 ? "A" : "B")}");
+                    ledPtGo.transform.SetParent(lightRoot);
+                    ledPtGo.transform.position = new Vector3(mc.x, 0.14f, mc.z) + wallSideDir * (s * 2.1f);
+                    var pt = ledPtGo.AddComponent<Light>();
+                    pt.type = LightType.Point;
+                    pt.color = Hex("#FFC870");
+                    pt.range = 4.2f;
+                    pt.intensity = 0.95f;
+                    pt.shadows = LightShadows.None;
+                }
+
+                // Luz cenital calida suave tipo joyeria botanica resaltando las orquideas del monticulo
+                var keyGo = new GameObject($"Acento_Orquideas_{i + 1}");
+                keyGo.transform.SetParent(lightRoot);
+                keyGo.transform.position = new Vector3(mc.x, 3.1f, mc.z);
+                var kl = keyGo.AddComponent<Light>();
+                kl.type = LightType.Point;
+                kl.color = Hex("#FFF4DF");
+                kl.range = 6.5f;
+                kl.intensity = 1.45f;
+                kl.shadows = LightShadows.None;
             }
 
-            var probeGo = new GameObject("ReflectionProbe_Orquideario");
-            probeGo.transform.SetParent(lightRoot);
-            probeGo.transform.position = new Vector3(site.center.x, 3.0f, site.center.z);
-            var probe = probeGo.AddComponent<ReflectionProbe>();
-            probe.mode = ReflectionProbeMode.Realtime;
-            probe.refreshMode = ReflectionProbeRefreshMode.OnAwake;
-            probe.size = new Vector3(32f, 14f, 26f);
-            probe.intensity = 0.90f;
+            // Banadores calidos suaves en el Pabellon de Conservacion Este y Muro de Piedra Norte
+            for (int k = -1; k <= 1; k++)
+            {
+                var pGo = new GameObject($"Bano_Pabellon_{k + 2}");
+                pGo.transform.SetParent(lightRoot);
+                pGo.transform.position = pavilionWall.center - inwardDir * 1.4f + wallSideDir * (k * 6.3f) + Vector3.up * 1.3f;
+                var pl = pGo.AddComponent<Light>();
+                pl.type = LightType.Point;
+                pl.color = Hex("#FFD494");
+                pl.range = 7.5f;
+                pl.intensity = 1.6f;
+                pl.shadows = LightShadows.None;
 
-            // Global Volume URP con Bloom para los LEDs y ACES Tonemapping
+                var wGo = new GameObject($"Bano_MuroPiedra_{k + 2}");
+                wGo.transform.SetParent(lightRoot);
+                wGo.transform.position = waterWall.center - wallSideDir * 2.4f + inwardDir * (k * 9.0f) + Vector3.up * 0.4f;
+                var wl = wGo.AddComponent<Light>();
+                wl.type = LightType.Point;
+                wl.color = Hex("#FFE9C8");
+                wl.range = 9.0f;
+                wl.intensity = 1.35f;
+                wl.shadows = LightShadows.None;
+            }
+
+            // 4. Rayos de Sol Volumetricos suaves bajando desde la boveda de policarbonato sobre los monticulos!
+            CreateVolumetricSunbeams(lightRoot, moundCenters, sunGo.transform.forward);
+
+            // 5. Particulas sutiles de bruma andina y polen iluminado flotando en el invernadero
+            CreateHumidMistParticles(lightRoot, site);
+
+            // 6. Tres Reflection Probes con Box Projection a lo largo del invernadero para reflejos reales en agua, vidrio y petalos
+            for (int pi = -1; pi <= 1; pi++)
+            {
+                var probeGo = new GameObject($"ReflectionProbe_Galeria_{pi + 2}");
+                probeGo.transform.SetParent(lightRoot);
+                probeGo.transform.position = site.center + inwardDir * (pi * 11.5f) + Vector3.up * 3.2f;
+                var probe = probeGo.AddComponent<ReflectionProbe>();
+                probe.mode = ReflectionProbeMode.Realtime;
+                probe.refreshMode = ReflectionProbeRefreshMode.OnAwake;
+                probe.boxProjection = true;
+                probe.size = new Vector3(16f, 11f, 28f);
+                probe.intensity = 0.95f;
+                probe.resolution = 256;
+            }
+
+            // 7. Rejilla de Light Probes cubriendo todo el recorrido para GI suave en las orquideas dinamicas
+            var lpGo = new GameObject("LightProbes_Orquideario");
+            lpGo.transform.SetParent(lightRoot);
+            var lpg = lpGo.AddComponent<LightProbeGroup>();
+            var probePositions = new List<Vector3>();
+            for (int ix = -4; ix <= 4; ix++)
+            {
+                for (int iz = -2; iz <= 2; iz++)
+                {
+                    foreach (float py in new[] { 0.65f, 1.95f, 3.85f })
+                    {
+                        Vector3 p = site.center + inwardDir * (ix * 4.2f) + wallSideDir * (iz * 4.8f);
+                        p.y = py;
+                        probePositions.Add(p);
+                    }
+                }
+            }
+            lpg.probePositions = probePositions.ToArray();
+
+            // 8. Global Volume URP (ACES + Bloom sutil + Balance Calido Humedo + Vignette cinematografica)
             var profile = AssetDatabase.LoadAssetAtPath<VolumeProfile>(VolumeProfilePath);
             if (profile == null)
             {
                 profile = ScriptableObject.CreateInstance<VolumeProfile>();
                 AssetDatabase.CreateAsset(profile, VolumeProfilePath);
             }
-            if (!profile.TryGet<Bloom>(out var bloom))
-                bloom = profile.Add<Bloom>(true);
-            bloom.threshold.Override(1.05f);
-            bloom.intensity.Override(0.45f);
-            bloom.scatter.Override(0.65f);
+            if (!profile.TryGet<Bloom>(out var bloom)) bloom = profile.Add<Bloom>(true);
+            bloom.threshold.Override(1.12f);
+            bloom.intensity.Override(0.32f);
+            bloom.scatter.Override(0.68f);
 
-            if (!profile.TryGet<Tonemapping>(out var tone))
-                tone = profile.Add<Tonemapping>(true);
+            if (!profile.TryGet<Tonemapping>(out var tone)) tone = profile.Add<Tonemapping>(true);
             tone.mode.Override(TonemappingMode.ACES);
 
-            if (!profile.TryGet<ColorAdjustments>(out var ca))
-                ca = profile.Add<ColorAdjustments>(true);
-            ca.postExposure.Override(0.05f);
-            ca.contrast.Override(10f);
-            ca.saturation.Override(8f);
+            if (!profile.TryGet<ColorAdjustments>(out var ca)) ca = profile.Add<ColorAdjustments>(true);
+            ca.postExposure.Override(0.10f);
+            ca.contrast.Override(8f);
+            ca.saturation.Override(10f);
+
+            if (!profile.TryGet<WhiteBalance>(out var wb)) wb = profile.Add<WhiteBalance>(true);
+            wb.temperature.Override(4f);
+            wb.tint.Override(-2f);
+
+            if (!profile.TryGet<Vignette>(out var vig)) vig = profile.Add<Vignette>(true);
+            vig.intensity.Override(0.14f);
+            vig.smoothness.Override(0.45f);
             EditorUtility.SetDirty(profile);
 
             var volGo = new GameObject("Global Volume");
@@ -461,72 +746,166 @@ namespace AlmaDelBosque.Editor
             vol.isGlobal = true;
             vol.sharedProfile = profile;
 
-            var skyShader = Shader.Find("Skybox/Procedural");
-            if (skyShader != null)
+            // 9. Skybox HDRI 2K del Bosque Andino (con fallback procedural luminoso)
+            var hdriTex = AssetDatabase.LoadAssetAtPath<Texture2D>(TexDir + "Cielo_Andino_HDRI.exr");
+            var panoShader = Shader.Find("Skybox/Panoramic");
+            if (hdriTex != null && panoShader != null)
             {
-                var skyMat = CreateOrLoadMat("Cielo_LaCeja", skyShader);
-                skyMat.SetFloat("_SunDisk", 2f);
-                skyMat.SetFloat("_SunSize", 0.032f);
-                skyMat.SetFloat("_AtmosphereThickness", 0.72f);
-                skyMat.SetColor("_SkyTint", Hex("#4C82C4"));
-                skyMat.SetColor("_GroundColor", Hex("#3D5434"));
-                skyMat.SetFloat("_Exposure", 1.10f);
+                var skyMat = CreateOrLoadMat("Cielo_LaCeja", panoShader);
+                skyMat.SetTexture("_MainTex", hdriTex);
+                skyMat.SetFloat("_Exposure", 1.15f);
+                skyMat.SetFloat("_Rotation", 145f);
+                skyMat.SetColor("_Tint", new Color(0.95f, 0.98f, 1.0f));
                 EditorUtility.SetDirty(skyMat);
                 RenderSettings.skybox = skyMat;
             }
+            else
+            {
+                var skyShader = Shader.Find("Skybox/Procedural");
+                if (skyShader != null)
+                {
+                    var skyMat = CreateOrLoadMat("Cielo_LaCeja", skyShader);
+                    skyMat.SetFloat("_SunDisk", 2f);
+                    skyMat.SetFloat("_SunSize", 0.035f);
+                    skyMat.SetFloat("_AtmosphereThickness", 0.85f);
+                    skyMat.SetColor("_SkyTint", Hex("#7AB0DC"));
+                    skyMat.SetColor("_GroundColor", Hex("#3F5A36"));
+                    skyMat.SetFloat("_Exposure", 1.25f);
+                    EditorUtility.SetDirty(skyMat);
+                    RenderSettings.skybox = skyMat;
+                }
+            }
 
             RenderSettings.ambientMode = AmbientMode.Trilight;
-            RenderSettings.ambientSkyColor = Hex("#8BB4DC");
-            RenderSettings.ambientEquatorColor = Hex("#9E9D94");
-            RenderSettings.ambientGroundColor = Hex("#5C5649");
+            RenderSettings.ambientSkyColor = Hex("#A6CBE8");
+            RenderSettings.ambientEquatorColor = Hex("#8FA38B");
+            RenderSettings.ambientGroundColor = Hex("#525846");
             RenderSettings.fog = true;
             RenderSettings.fogMode = FogMode.ExponentialSquared;
-            RenderSettings.fogColor = Hex("#BCD0DF");
-            RenderSettings.fogDensity = 0.0042f;
+            RenderSettings.fogColor = Hex("#C6DACF");
+            RenderSettings.fogDensity = 0.0032f;
         }
 
-        private static void BuildAndeanBackdrop(Bounds site, Vector3 wallSideDir, Vector3 inwardDir, Dictionary<string, Material> palette)
+        private static void CreateVolumetricSunbeams(Transform parent, Vector3[] moundCenters, Vector3 sunForward)
         {
-            var envRoot = new GameObject("Entorno_LaCeja").transform;
+            var shader = Shader.Find("AlmaDelBosque/Sunbeam");
+            if (shader == null) return;
 
-            var ground = GameObject.CreatePrimitive(PrimitiveType.Plane);
-            ground.name = "Ladera_Base";
-            ground.transform.SetParent(envRoot);
-            ground.transform.position = new Vector3(site.center.x, site.min.y - 0.02f, site.center.z);
-            ground.transform.localScale = new Vector3(30f, 1f, 30f);
-            ground.GetComponent<Renderer>().sharedMaterial = palette["backdrop_hill"];
-            ground.isStatic = true;
+            var beamMat = CreateOrLoadMat("Rayos_Sol_Volumetricos", shader);
+            beamMat.SetColor("_BeamColor", new Color(1.0f, 0.94f, 0.78f, 0.085f));
+            beamMat.SetFloat("_EdgeFade", 2.5f);
+            beamMat.SetFloat("_VerticalFade", 1.5f);
+            EditorUtility.SetDirty(beamMat);
 
-            var rng = new System.Random(2100);
-            for (int i = 0; i < 34; i++)
+            // Crear malla de cono hueco suave para cada rayo de luz
+            Mesh coneMesh = BuildSunbeamConeMesh(1.3f, 2.8f, 9.2f, 20);
+            string meshPath = MatDir + "SunbeamCone.asset";
+            var existing = AssetDatabase.LoadAssetAtPath<Mesh>(meshPath);
+            if (existing != null) AssetDatabase.DeleteAsset(meshPath);
+            AssetDatabase.CreateAsset(coneMesh, meshPath);
+
+            var beamsRoot = new GameObject("Rayos_De_Sol_Andinos").transform;
+            beamsRoot.SetParent(parent);
+            Quaternion beamRot = Quaternion.FromToRotation(Vector3.down, sunForward.normalized);
+
+            for (int i = 0; i < moundCenters.Length; i++)
             {
-                float angle = (i / 34f) * Mathf.PI * 2f;
-                float dist = 17.5f + (float)rng.NextDouble() * 14f;
-                Vector3 dir = inwardDir * Mathf.Cos(angle) + wallSideDir * Mathf.Sin(angle);
-                if (Vector3.Dot(dir, -inwardDir) > 0.72f && dist < 24f)
-                    continue;
+                var go = new GameObject($"Rayo_Sol_{i + 1}");
+                go.transform.SetParent(beamsRoot);
+                // Posicionar el inicio del haz en el tragaluz superior proyectado hacia cada monticulo
+                Vector3 target = moundCenters[i] + Vector3.up * 1.1f;
+                go.transform.position = target - sunForward.normalized * 4.6f;
+                go.transform.rotation = beamRot;
+                var mf = go.AddComponent<MeshFilter>();
+                mf.sharedMesh = coneMesh;
+                var mr = go.AddComponent<MeshRenderer>();
+                mr.sharedMaterial = beamMat;
+                mr.shadowCastingMode = ShadowCastingMode.Off;
+                mr.receiveShadows = false;
+            }
+        }
 
-                Vector3 pos = new Vector3(site.center.x, 0f, site.center.z) + dir * dist;
-                float h = 5.5f + (float)rng.NextDouble() * 6.5f;
-                float r = 2.8f + (float)rng.NextDouble() * 2.6f;
+        private static Mesh BuildSunbeamConeMesh(float topRadius, float bottomRadius, float height, int segments)
+        {
+            var mesh = new Mesh { name = "SunbeamCone" };
+            var verts = new List<Vector3>();
+            var normals = new List<Vector3>();
+            var uvs = new List<Vector2>();
+            var tris = new List<int>();
 
-                var trunk = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-                trunk.name = $"Bosque_Tronco_{i}";
-                trunk.transform.SetParent(envRoot);
-                trunk.transform.position = new Vector3(pos.x, h * 0.35f, pos.z);
-                trunk.transform.localScale = new Vector3(0.42f, h * 0.38f, 0.42f);
-                trunk.GetComponent<Renderer>().sharedMaterial = palette["tree_bark_dark"];
-                UnityEngine.Object.DestroyImmediate(trunk.GetComponent<Collider>());
-                trunk.isStatic = true;
+            float halfH = height * 0.5f;
+            for (int i = 0; i <= segments; i++)
+            {
+                float u = (float)i / segments;
+                float a = u * Mathf.PI * 2f;
+                float ca = Mathf.Cos(a);
+                float sa = Mathf.Sin(a);
+                Vector3 n = new Vector3(ca, 0.15f, sa).normalized;
 
-                var crown = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-                crown.name = $"Bosque_Copa_{i}";
-                crown.transform.SetParent(envRoot);
-                crown.transform.position = new Vector3(pos.x, h * 0.78f, pos.z);
-                crown.transform.localScale = new Vector3(r * 1.9f, r * 1.35f, r * 1.8f);
-                crown.GetComponent<Renderer>().sharedMaterial = (i % 3 == 0) ? palette["canopy_green_sun"] : palette["backdrop_forest"];
-                UnityEngine.Object.DestroyImmediate(crown.GetComponent<Collider>());
-                crown.isStatic = true;
+                verts.Add(new Vector3(ca * topRadius, halfH, sa * topRadius));
+                normals.Add(n);
+                uvs.Add(new Vector2(u, 1f));
+
+                verts.Add(new Vector3(ca * bottomRadius, -halfH, sa * bottomRadius));
+                normals.Add(n);
+                uvs.Add(new Vector2(u, 0f));
+            }
+            for (int i = 0; i < segments; i++)
+            {
+                int i0 = i * 2;
+                tris.Add(i0); tris.Add(i0 + 1); tris.Add(i0 + 3);
+                tris.Add(i0); tris.Add(i0 + 3); tris.Add(i0 + 2);
+            }
+            mesh.SetVertices(verts);
+            mesh.SetNormals(normals);
+            mesh.SetUVs(0, uvs);
+            mesh.SetTriangles(tris, 0);
+            mesh.RecalculateBounds();
+            return mesh;
+        }
+
+        private static void CreateHumidMistParticles(Transform parent, Bounds site)
+        {
+            var go = new GameObject("Particulas_BrumaAndina");
+            go.transform.SetParent(parent);
+            go.transform.position = site.center + Vector3.up * 3.4f;
+            var ps = go.AddComponent<ParticleSystem>();
+            var main = ps.main;
+            main.maxParticles = 160;
+            main.startLifetime = new ParticleSystem.MinMaxCurve(9f, 16f);
+            main.startSpeed = new ParticleSystem.MinMaxCurve(0.03f, 0.10f);
+            main.startSize = new ParticleSystem.MinMaxCurve(0.025f, 0.065f);
+            main.startColor = new Color(1.0f, 0.96f, 0.85f, 0.28f);
+            main.simulationSpace = ParticleSystemSimulationSpace.World;
+            main.prewarm = true;
+
+            var emission = ps.emission;
+            emission.rateOverTime = 12f;
+
+            var shape = ps.shape;
+            shape.shapeType = ParticleSystemShapeType.Box;
+            shape.scale = new Vector3(32f, 5.2f, 20f);
+
+            var colLife = ps.colorOverLifetime;
+            colLife.enabled = true;
+            var grad = new Gradient();
+            grad.SetKeys(
+                new[] { new GradientColorKey(new Color(1f, 0.96f, 0.86f), 0f), new GradientColorKey(new Color(0.95f, 1f, 0.92f), 1f) },
+                new[] { new GradientAlphaKey(0f, 0f), new GradientAlphaKey(0.32f, 0.25f), new GradientAlphaKey(0.32f, 0.75f), new GradientAlphaKey(0f, 1f) }
+            );
+            colLife.color = grad;
+
+            var psr = go.GetComponent<ParticleSystemRenderer>();
+            var partShader = Shader.Find("Universal Render Pipeline/Particles/Unlit") ?? Shader.Find("Particles/Standard Unlit");
+            if (partShader != null)
+            {
+                var pmat = CreateOrLoadMat("Particula_PolenAndino", partShader);
+                pmat.SetColor("_BaseColor", new Color(1f, 0.96f, 0.84f, 0.35f));
+                pmat.SetFloat("_Surface", 1f);
+                pmat.SetFloat("_Blend", 2f); // Additive
+                pmat.renderQueue = (int)RenderQueue.Transparent;
+                EditorUtility.SetDirty(pmat);
+                psr.sharedMaterial = pmat;
             }
         }
 
@@ -557,8 +936,9 @@ namespace AlmaDelBosque.Editor
             return mat;
         }
 
-        private static Material MakeUrp(string name, string hex, float smoothness, float metallic,
-            Texture2D albedo = null, Texture2D normal = null, float tiling = 1f, float bumpScale = 0.5f)
+        private static Material MakeUrpPbr(string name, string hex, float smoothness, float metallic,
+            Texture2D albedo = null, Texture2D normal = null, Texture2D ao = null, Texture2D metallicSmooth = null,
+            float tiling = 1f, float bumpScale = 0.5f)
         {
             var shader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
             var mat = CreateOrLoadMat(name, shader);
@@ -569,6 +949,8 @@ namespace AlmaDelBosque.Editor
             mat.SetFloat("_Metallic", metallic);
             mat.SetFloat("_Surface", 0f);
             mat.SetFloat("_ZWrite", 1f);
+            mat.DisableKeyword("_SURFACE_TYPE_TRANSPARENT");
+
             if (albedo != null)
             {
                 mat.SetTexture("_BaseMap", albedo);
@@ -581,6 +963,71 @@ namespace AlmaDelBosque.Editor
                 mat.SetFloat("_BumpScale", bumpScale);
                 mat.EnableKeyword("_NORMALMAP");
             }
+            if (ao != null)
+            {
+                mat.SetTexture("_OcclusionMap", ao);
+                mat.SetFloat("_OcclusionStrength", 0.65f);
+                mat.EnableKeyword("_OCCLUSIONMAP");
+            }
+            if (metallicSmooth != null)
+            {
+                mat.SetTexture("_MetallicGlossMap", metallicSmooth);
+                mat.SetFloat("_Smoothness", smoothness);
+                mat.EnableKeyword("_METALLICSPECGLOSSMAP");
+            }
+            EditorUtility.SetDirty(mat);
+            return mat;
+        }
+
+        private static Material MakeBotanicalSSS(string name, Texture2D albedo, Texture2D normal, Color tint, Color sssTint,
+            float sssStrength, float smoothness, float windAmp, bool alphaClip, float cutoff = 0.40f)
+        {
+            var shader = Shader.Find("AlmaDelBosque/BotanicalSSS") ?? Shader.Find("Universal Render Pipeline/Lit");
+            var mat = CreateOrLoadMat(name, shader);
+            mat.SetColor("_BaseColor", tint);
+            mat.SetFloat("_Smoothness", smoothness);
+            mat.SetFloat("_Metallic", 0f);
+            if (albedo != null)
+                mat.SetTexture("_BaseMap", albedo);
+            if (normal != null)
+            {
+                mat.SetTexture("_BumpMap", normal);
+                mat.SetFloat("_BumpScale", 0.65f);
+                mat.EnableKeyword("_NORMALMAP");
+            }
+            else
+            {
+                mat.DisableKeyword("_NORMALMAP");
+            }
+
+            if (mat.HasProperty("_TranslucencyColor"))
+            {
+                mat.SetColor("_TranslucencyColor", sssTint);
+                mat.SetFloat("_TranslucencyStrength", sssStrength);
+                mat.SetFloat("_TranslucencyPower", 3.0f);
+                mat.SetFloat("_TranslucencyDistortion", 0.35f);
+                mat.SetFloat("_WrapLighting", 0.36f);
+                mat.SetFloat("_WindAmplitude", windAmp);
+                mat.SetFloat("_WindSpeed", 1.35f);
+            }
+
+            if (alphaClip)
+            {
+                mat.SetFloat("_AlphaClip", 1f);
+                mat.SetFloat("_Cutoff", cutoff);
+                mat.EnableKeyword("_ALPHATEST_ON");
+                mat.SetOverrideTag("RenderType", "TransparentCutout");
+                mat.renderQueue = (int)RenderQueue.AlphaTest;
+            }
+            else
+            {
+                mat.SetFloat("_AlphaClip", 0f);
+                mat.DisableKeyword("_ALPHATEST_ON");
+                mat.SetOverrideTag("RenderType", "Opaque");
+                mat.renderQueue = (int)RenderQueue.Geometry;
+            }
+
+            mat.enableInstancing = true;
             EditorUtility.SetDirty(mat);
             return mat;
         }

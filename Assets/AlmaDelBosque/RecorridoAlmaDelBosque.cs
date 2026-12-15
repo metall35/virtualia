@@ -16,7 +16,7 @@ namespace AlmaDelBosque
         public Vector3 spawnPosition = new Vector3(-13.4f, 0.06f, 0f);
         public float spawnYaw = 90f;
 
-        [Header("Atajos de camara (teclas 1-4)")]
+        [Header("Atajos de camara (teclas 1-6)")]
         public Vector3[] viewpoints;
         public Vector3[] viewTargets;
 
@@ -102,6 +102,8 @@ namespace AlmaDelBosque
                     if (kb.digit2Key.wasPressedThisFrame) TeleportTo(1);
                     if (kb.digit3Key.wasPressedThisFrame) TeleportTo(2);
                     if (kb.digit4Key.wasPressedThisFrame) TeleportTo(3);
+                    if (kb.digit5Key.wasPressedThisFrame) TeleportTo(4);
+                    if (kb.digit6Key.wasPressedThisFrame) TeleportTo(5);
                 }
 #elif ENABLE_LEGACY_INPUT_MANAGER
                 if (Input.GetKeyDown(KeyCode.Escape))
@@ -128,6 +130,8 @@ namespace AlmaDelBosque
                 if (Input.GetKeyDown(KeyCode.Alpha2)) TeleportTo(1);
                 if (Input.GetKeyDown(KeyCode.Alpha3)) TeleportTo(2);
                 if (Input.GetKeyDown(KeyCode.Alpha4)) TeleportTo(3);
+                if (Input.GetKeyDown(KeyCode.Alpha5)) TeleportTo(4);
+                if (Input.GetKeyDown(KeyCode.Alpha6)) TeleportTo(5);
 #endif
             }
 

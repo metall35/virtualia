@@ -1,0 +1,7 @@
+ALMA_DEL_BOSQUE_URP_V3_OK
+Renderers: 1272
+OrchidMeshes: 855
+SiteBounds: Center: (0.00, -0.04, 0.00), Extents: (19.30, 0.04, 13.20)
+CentralMound: (0.80, 0.26, 0.60)
+EastEpiphyte: (-9.39, 0.31, -1.82)
+WaterWall: (0.00, 3.25, -11.76)

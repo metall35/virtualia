@@ -1,0 +1,6 @@
+SHADOW_FLICKER_FIXED_V1
+PlinthFixed: 1
+MossLifted: 9
+ShadowCastersCleaned: 869
+LightsTuned: 1
+CamerasTuned: 1
